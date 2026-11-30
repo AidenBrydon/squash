@@ -19,7 +19,7 @@ h1{font-family:var(--cond);font-style:italic;font-weight:800;text-transform:uppe
 h1 span{color:var(--gold)}
 .meta{font-size:12.5px;font-weight:600;color:#c9d3e6;margin-top:6px}
 .upd{font-size:12px;color:#c9d3e6;display:flex;align-items:center;gap:8px;white-space:nowrap}
-.upd button{border:1px solid #47597c;border-radius:999px;padding:5px 12px;font-weight:700;color:#fff;font-size:12px}
+.upd button{border:1px solid #47597c;border-radius:999px;padding:9px 16px;min-height:38px;font-weight:700;color:#fff;font-size:13px}
 .upd button:active{background:#1a2f55}
 .dot{width:8px;height:8px;border-radius:50%;background:#3ddc84;display:inline-block}
 .dot.off{background:#f7c12b}
@@ -309,15 +309,25 @@ var LIVE_URL = "https://script.google.com/macros/s/AKfycbw1KTX01yDvLnF9nNVdAh-AK
     $('q').value = state.player; $('search').className = 'search' + (state.player ? ' has' : '');
     renderMe(); renderTabs(); renderView();
   }
-  function stamp(ok){ var d = new Date(); $('upd').textContent = (ok ? 'Updated ' : 'Offline – last update ') + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }); $('dot').className = 'dot' + (ok ? '' : ' off'); }
-  var busy = false, lastOk = '';
+  function hm(d){ return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }); }
+  function stamp(st){   // st: 'ok' | 'loading' | 'fail'
+    $('upd').textContent = st === 'ok' ? 'Updated ' + hm(new Date())
+      : st === 'loading' ? (lastOk ? 'Saved copy from ' + hm(lastOk) + ' – updating…' : 'Loading…')
+      : (lastOk ? 'No signal – showing the ' + hm(lastOk) + ' version' : 'No signal – retrying…');
+    $('dot').className = 'dot' + (st === 'ok' ? '' : ' off'); }
+  var busy = false, lastOk = null, retry = null;
+  function save(d){ try { localStorage.setItem('qsf-data', JSON.stringify({ t: Date.now(), d: d })); } catch(e) {} }
   function refresh(){
-    if(busy) return; busy = true;
-    function ok(d){ busy = false; if(d && d.matches){ var first = !D.divisions.length; D = d; if(first) state.tab = pickTab(); lastOk = new Date(); renderAll(); stamp(true); } }
-    function fail(){ busy = false; $('dot').className = 'dot off'; $('upd').textContent = 'Could not refresh – retrying'; }
+    if(busy) return; busy = true; clearTimeout(retry);
+    function ok(d){ busy = false; if(d && d.matches){ var first = !D.divisions.length; D = d; if(first) state.tab = pickTab(); lastOk = new Date(); save(d); renderAll(); stamp('ok'); } else fail(); }
+    function fail(){ busy = false; stamp('fail'); retry = setTimeout(function(){ if(!document.hidden) refresh(); }, D.matches.length ? 15000 : 5000); }   // poor signal: try again soon
     if(window.google && google.script && google.script.run){ google.script.run.withSuccessHandler(ok).withFailureHandler(fail).getPublicData(); }
-    else if(LIVE_URL){ fetch(LIVE_URL, { cache: 'no-store' }).then(function(r){ return r.json(); }).then(ok).catch(fail); }
-    else { busy = false; stamp(true); }
+    else if(LIVE_URL){
+      var ctl = window.AbortController ? new AbortController() : null, to = setTimeout(function(){ if(ctl) ctl.abort(); }, 15000);   // never hang on a dead connection
+      fetch(LIVE_URL, { cache: 'no-store', signal: ctl ? ctl.signal : undefined }).then(function(r){ return r.json(); })
+        .then(function(d){ clearTimeout(to); ok(d); }, function(){ clearTimeout(to); fail(); });
+    }
+    else { busy = false; stamp('ok'); }
   }
   // ---- events
   $('tabs').addEventListener('click', function(e){ var b = e.target.closest('button'); if(!b) return; state.tab = b.getAttribute('data-k'); renderTabs(); renderView(); });
@@ -338,12 +348,15 @@ var LIVE_URL = "https://script.google.com/macros/s/AKfycbw1KTX01yDvLnF9nNVdAh-AK
   // ---- start
   var qs = QS || {}; if(!QS){ (location.search || '').replace(/^\?/, '').split('&').forEach(function(p){ var kv = p.split('='); if(kv[0]) qs[kv[0]] = decodeURIComponent((kv[1] || '').replace(/\+/g, ' ')); }); }
   var want = String(qs.div || '').toUpperCase();
+  if(!D && LIVE_URL){   // show the last saved copy straight away (useful with weak signal at the courts), then fetch the live one
+    try { var c = JSON.parse(localStorage.getItem('qsf-data') || 'null'); if(c && c.d && c.d.matches && Date.now() - c.t < 3 * 86400000){ D = c.d; lastOk = new Date(c.t); } } catch(e) {}
+  }
   if(!D){ D = { event: "Queen's Squash Fundraiser 2026", divisions: [], matches: [] }; }
   function pickTab(){ var t = D.divisions.some(function(d){ return d.key === want; }) ? want : (want === 'ALL' ? '*' : (D.divisions[0] ? D.divisions[0].key : '*'));
     if(qs.draw === 'P' || qs.draw === 'L') state.sub[t] = qs.draw; return t; }
   state.tab = pickTab();
   if(qs.player) state.player = qs.player;
-  renderAll(); stamp(true);
+  renderAll(); stamp(BOOT || !LIVE_URL ? 'ok' : 'loading');
   if((window.google && google.script) || LIVE_URL){ if(!BOOT) refresh(); setInterval(function(){ if(!document.hidden) refresh(); }, 30000); document.addEventListener('visibilitychange', function(){ if(!document.hidden) refresh(); }); }
 })();
 </script>
